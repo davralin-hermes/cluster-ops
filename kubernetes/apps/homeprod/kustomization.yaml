@@ -23,6 +23,7 @@ resources:
   - ../garmin-exporter
   - ../gotify
   - ../grafana
+  - ../git-sync
   - ../hermes-agent
   - ../icloudpd
   - ../intel-device-plugin

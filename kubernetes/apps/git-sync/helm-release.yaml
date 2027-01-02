@@ -1,0 +1,157 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: git-sync
+  namespace: flux-system
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.5.2
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s-charts
+        namespace: flux-system
+      interval: 30m
+  driftDetection:
+    mode: enabled
+  targetNamespace: git-sync
+  install:
+    createNamespace: true
+    remediation:
+      retries: 10
+  upgrade:
+    remediation:
+      retries: 10
+  values:
+    fullnameOverride: gitsync
+    global:
+      createDefaultServiceAccount: false
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      davralin:
+        type: cronjob
+        cronjob:
+          schedule: 0 3,15 * * *
+          timeZone: ${TIMEZONE}
+          concurrencyPolicy: Forbid
+          backoffLimit: 2
+          successfulJobsHistory: 3
+          failedJobsHistory: 3
+          activeDeadlineSeconds: 3600
+        containers:
+          app: &id001
+            image:
+              repository: ghcr.io/akashrajpurohit/git-sync
+              tag: v0.22.1@sha256:bf2a20307df8e050166a5f34da6e10562760cd510952da6ef8862bfe499b4fb8
+            command:
+            - /opt/go/git-sync
+            args:
+            - --config
+            - /git-sync/config.yaml
+            - --backup-dir
+            - /backups
+            env:
+              TZ: ${TIMEZONE}
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+            resources:
+              requests:
+                cpu: 25m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+      davralin-hermes:
+        type: cronjob
+        cronjob:
+          schedule: 0 6,18 * * *
+          timeZone: ${TIMEZONE}
+          concurrencyPolicy: Forbid
+          backoffLimit: 2
+          successfulJobsHistory: 3
+          failedJobsHistory: 3
+          activeDeadlineSeconds: 3600
+        containers:
+          app: *id001
+    persistence:
+      config:
+        enabled: true
+        type: secret
+        name: git-sync-config
+        advancedMounts:
+          davralin:
+            app:
+            - path: /git-sync/config.yaml
+              subPath: davralin.yaml
+              readOnly: true
+          davralin-hermes:
+            app:
+            - path: /git-sync/config.yaml
+              subPath: davralin-hermes.yaml
+              readOnly: true
+      backups:
+        enabled: true
+        existingClaim: git-sync
+        advancedMounts:
+          davralin:
+            app:
+            - path: /backups
+              subPath: davralin
+          davralin-hermes:
+            app:
+            - path: /backups
+              subPath: davralin-hermes
+      tmp:
+        enabled: true
+        type: emptyDir
+        globalMounts:
+        - path: /tmp
+    networkpolicies:
+      gitsync:
+        enabled: true
+        type: cilium
+        controllers:
+        - davralin
+        - davralin-hermes
+        egress:
+        - toEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: kube-system
+              k8s:k8s-app: kube-dns
+          toPorts:
+          - ports:
+            - port: '53'
+              protocol: UDP
+            - port: '53'
+              protocol: TCP
+        - toEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: gotify
+              k8s:app.kubernetes.io/controller: gotify
+              k8s:app.kubernetes.io/instance: gotify-gotify
+              k8s:app.kubernetes.io/name: gotify-gotify
+          toPorts:
+          - ports:
+            - port: '80'
+              protocol: TCP
+        - toCIDR:
+          - 0.0.0.0/0
+          toPorts:
+          - ports:
+            - port: '443'
+              protocol: TCP
